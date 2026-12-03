@@ -464,10 +464,92 @@ Colors show the selected k-means clusters and shapes show the withheld regions. 
 
 ## Your Question
 
+Can we use quantitative variables to predict a countries landlocked status and which variables are best at predicting?
+
+```{r}
+landlock_data <- final_logged |>
+  filter(!is.na(landlocked)) |>
+  select(-any_of(c("geo", "name", "world_4region", "energy_use_per_person",
+                   "natural_disaster_rate", "natural_disaster_deaths")))
+
+set.seed(2026)
+landlock_split <- initial_split(landlock_data, prop = 0.8, strata = landlocked)
+landlock_train <- training(landlock_split)
+landlock_test  <- testing(landlock_split)
+
+landlock_recipe <- recipe(landlocked ~ ., data = landlock_train) |>
+  step_impute_median(all_numeric_predictors()) |>
+  step_impute_mode(all_nominal_predictors()) |>
+  step_dummy(all_nominal_predictors()) |>
+  step_zv(all_predictors()) |>
+  step_normalize(all_numeric_predictors())
+
+landlock_spec <- logistic_reg(penalty = tune(), mixture = tune()) |>
+  set_engine("glmnet")
+
+landlock_workflow <- workflow() |>
+  add_recipe(landlock_recipe) |>
+  add_model(landlock_spec)
+
+set.seed(2026)
+landlock_folds <- vfold_cv(landlock_train, v = 5, strata = landlocked)
+landlock_grid <- grid_regular(
+  penalty(range = c(-4, 1)),
+  mixture(),
+  levels = 5
+)
+
+landlock_tuned <- tune_grid(
+  landlock_workflow,
+  resamples = landlock_folds,
+  grid = landlock_grid,
+  metrics = metric_set(roc_auc, accuracy)
+)
+collect_metrics(landlock_tuned)
+
+best_landlock <- select_best(landlock_tuned, metric = "roc_auc")
+final_landlock_workflow <- finalize_workflow(landlock_workflow, best_landlock)
+
+landlock_fit <- last_fit(
+  final_landlock_workflow,
+  split = landlock_split,
+  metrics = metric_set(roc_auc, accuracy)
+)
+collect_metrics(landlock_fit)
+
+```
+
+```{r}
+landlock_predictions <- collect_predictions(landlock_fit)
+
+landlock_predictions |>
+  conf_mat(truth = landlocked, estimate = .pred_class)
+
+landlock_predictions |>
+  metrics(truth = landlocked, estimate = .pred_class)
+```
+
+Due to an AUC close to 0.5 and a kappa of only 0.375, the evidence indicates that landlocked status is not strongly predictable.
+
 ## Additional EDA
 
 ### Additional EDA for regression
 
-### Other additional EDA (optional)
+```{r}
+final_logged |>
+  select(gdp, daily_income, life_exp, child_mortality, hdi, health_spending_per_person) |>
+  pivot_longer(-gdp, names_to = "Predictor", values_to = "Value") |>
+  ggplot(aes(x = Value, y = gdp)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth(method = "lm", se = FALSE, color = "steelblue") +
+  facet_wrap(~ Predictor, scales = "free_x") +
+  labs(x = "Predictor", y = "log10 GDP per person",
+       title = "GDP vs. key predictors")
+
+```
 
 ## Conclusions and unanswered questions
+
+We gathered a couple important conclusions from our analysis. First, with very high Test R squared and MSE values, GDP is a strongly predictable value. Conversely, landlocked status is not strongly predictable. Additionally, PCA clustering revealed that development metrics such as gdp, hdi, life expectancy, or child mortality can not directly predict regions in Asia while clustering did correctly predict American and African countries.
+
+Why does our region classification model produce errors in development metrics? Are there other variables that can be used to close this error?
