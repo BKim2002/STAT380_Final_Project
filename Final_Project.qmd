@@ -1,9 +1,3 @@
----
-editor: 
-  markdown: 
-    wrap: 72
----
-
 |                                                     |
 |-----------------------------------------------------|
 | tle: "Final Project"                                |
@@ -27,10 +21,7 @@ library(readxl)
 final_raw <- read_csv("data/gapminder_final_F26.csv")
 ```
 
-We study GDP per person (`gdp`) as the regression response and the
-four-category world region (`world_4region`) as the classification
-response. We use the remaining measurements as candidate predictors,
-apart from identifiers and the exclusions explained below.
+We study GDP per person (`gdp`) as the regression response and the four-category world region (`world_4region`) as the classification response. We use the remaining measurements as candidate predictors, apart from identifiers and the exclusions explained below.
 
 ## Exploratory data analysis (EDA) part 1
 
@@ -44,10 +35,7 @@ countries <- final_raw |>
 countries
 ```
 
-The file has 273 geographic records, but 79 lack population and nearly
-all other substantive measurements including territories and historical
-entities. So we restrict the analysis to the 194 countries with
-population data.
+The file has 273 geographic records, but 79 lack population and nearly all other substantive measurements including territories and historical entities. So we restrict the analysis to the 194 countries with population data.
 
 ```{r}
 missing_data <- final_raw |>
@@ -61,9 +49,7 @@ missing_data <- final_raw |>
 missing_data
 ```
 
-Disregarding those 79 countries that have no records, energy use has 153
-missing values, and disaster deaths have 94. These are the clearest
-candidates for removal before modeling.
+Disregarding those 79 countries that have no records, energy use has 153 missing values, and disaster deaths have 94. These are the clearest candidates for removal before modeling.
 
 ### Units of variables
 
@@ -76,12 +62,7 @@ variable_dictionary <- read_excel("data/Gapminder_Var_Dict_F26.xlsx") |>
 variable_dictionary
 ```
 
-The table gives the supplied definitions and measurement years. GDP,
-CO2, health spending, and alcohol are already per person; cell phones
-are per 100 people. Child mortality is per 1,000 live births, maternal
-mortality per 100,000 live births, and the murder, traffic, and suicide
-rates per 100,000 people. Natural-disaster deaths are a total count, so
-we convert them to deaths per 100,000 residents.
+The table gives the supplied definitions and measurement years. GDP, CO2, health spending, and alcohol are already per person; cell phones are per 100 people. Child mortality is per 1,000 live births, maternal mortality per 100,000 live births, and the murder, traffic, and suicide rates per 100,000 people. Natural-disaster deaths are a total count, so we convert them to deaths per 100,000 residents.
 
 ```{r}
 countries <- countries |>
@@ -103,9 +84,7 @@ countries |>
   labs(x = "Original value", y = "Countries")
 ```
 
-We use log10 transformations for those variables that have long upper
-tails. This reduces the influence of very large values and gives more
-space to differences among lower values.
+We use log10 transformations for those variables that have long upper tails. This reduces the influence of very large values and gives more space to differences among lower values.
 
 ```{r}
 log_variables <- c("cell_phones", "child_mortality", "co2_per_capita", 
@@ -130,7 +109,7 @@ final_logged |>
 
 ```{r}
 model_data <- final_logged |>
-  select(-geo, -name, -energy_use_per_person, -natural_disaster_rate)
+  select(-any_of(c("geo", "name", "energy_use_per_person", "natural_disaster_rate")))
 set.seed(2026)
 final_split <- initial_split(model_data, prop = 0.8, strata = world_4region)
 final_train <- training(final_split)
@@ -138,41 +117,36 @@ final_test <- testing(final_split)
 tibble(Set = c("Training", "Testing"), Countries = c(nrow(final_train), nrow(final_test)))
 ```
 
-We reserve about 20% of countries for testing and stratify by region to
-keep all four regions represented. Country name, country code, and the
-two columns above 40% missing are now excluded. We plan to use 5 fold CV
-within training to choose tuning parameters.
+We reserve about 20% of countries for testing and stratify by region to keep all four regions represented. Country name, country code, and the two columns above 40% missing are now excluded. We plan to use 5 fold CV within training to choose tuning parameters.
 
 ## Regression model
 
 ### Which method are you using?
 
-We predict log10 GDP per person using an elastic-net regression model.
-Elastic net combines ridge and lasso regularization: the penalty reduces
-overfitting, and the lasso component can shrink less useful coefficients
-to zero. We use five-fold cross-validation on the training set to select
-the penalty and the balance between ridge and lasso.
+We predict log10 GDP per person using an elastic-net regression model. Elastic net combines ridge and lasso regularization: the penalty reduces overfitting, and the lasso component can shrink less useful coefficients to zero. We use five-fold cross-validation on the training set to select the penalty and the balance between ridge and lasso.
 
 ### Missing values drop
 
-We do not remove every country with a missing predictor, because that
-would discard many observations. Instead, the recipe imputes missing
-numeric predictors with their training-set medians and missing
-categorical predictors with their training-set most frequent levels. The
-recipe also converts categorical predictors to indicator columns and
-normalizes numeric predictors. The outcome (`gdp`) is complete in the
-selected country data.
+We do not remove every country with a missing predictor, because that would discard many observations. Instead, the recipe imputes missing numeric predictors with their training-set medians and missing categorical predictors with their training-set most frequent levels. The recipe also converts categorical predictors to indicator columns and normalizes numeric predictors. The outcome (`gdp`) is complete in the selected country data.
 
 ### Making model
 
 ```{r}
+# GDP is the regression outcome, so countries without a GDP value
+# cannot be used to train or evaluate this model.
 regression_data <- final_logged |>
-  select(-geo, -name, -world_4region, -energy_use_per_person,
-         -natural_disaster_rate, -natural_disaster_deaths)
+  filter(!is.na(gdp)) |>
+  select(-any_of(c("geo", "name", "world_4region", "energy_use_per_person",
+                   "natural_disaster_rate", "natural_disaster_deaths")))
 
-regression_recipe <- recipe(gdp ~ ., data = final_train |>
-  select(-world_4region, -energy_use_per_person,
-         -natural_disaster_rate, -natural_disaster_deaths)) |>
+# Use a regression-specific split so the missing-GDP country cannot enter
+# either the training or test outcome.
+set.seed(2026)
+regression_split <- initial_split(regression_data, prop = 0.8)
+regression_train <- training(regression_split)
+regression_test <- testing(regression_split)
+
+regression_recipe <- recipe(gdp ~ ., data = regression_train) |>
   step_impute_median(all_numeric_predictors()) |>
   step_impute_mode(all_nominal_predictors()) |>
   step_dummy(all_nominal_predictors()) |>
@@ -187,7 +161,7 @@ regression_workflow <- workflow() |>
   add_model(elastic_net_spec)
 
 set.seed(2026)
-regression_folds <- vfold_cv(final_train, v = 5)
+regression_folds <- vfold_cv(regression_train, v = 5)
 regression_grid <- grid_regular(
   penalty(range = c(-4, 1)),
   mixture(),
@@ -206,18 +180,11 @@ collect_metrics(regression_tuned)
 
 ### Which variables?
 
-The predictors are all available country-level measurements except
-country identifiers, world region, GDP itself, energy use per person,
-and the natural-disaster variables. We exclude world region because it
-is a geographic label rather than a measurement we want the model to use
-to predict economic development. The recipe handles the remaining
-categorical variables through dummy encoding.
+The predictors are all available country-level measurements except country identifiers, world region, GDP itself, energy use per person, and the natural-disaster variables. We exclude world region because it is a geographic label rather than a measurement we want the model to use to predict economic development. The recipe handles the remaining categorical variables through dummy encoding.
 
 ### Check for overfitting
 
-We compare the cross-validation performance on the training data with
-performance on the held-out test data. The test set is not used to
-select the tuning parameters.
+We compare the cross-validation performance on the training data with performance on the held-out test data. The test set is not used to select the tuning parameters.
 
 ```{r}
 best_regression <- select_best(regression_tuned, metric = "rmse")
@@ -229,7 +196,7 @@ final_regression_workflow <- finalize_workflow(
 
 regression_fit <- last_fit(
   final_regression_workflow,
-  split = final_split,
+  split = regression_split,
   metrics = metric_set(rmse, rsq, mae)
 )
 
@@ -263,41 +230,24 @@ regression_predictions |>
   )
 ```
 
-RMSE measures the typical prediction error on the log10 scale, MAE
-measures the average absolute error, and R-squared measures the
-proportion of variation explained by the model. Points close to the
-45-degree line indicate accurate predictions. A residual plot without a
-strong pattern is preferable; a curve or changing spread could indicate
-that the model is missing structure or that prediction errors vary
-across the GDP range.
+RMSE measures the typical prediction error on the log10 scale, MAE measures the average absolute error, and R-squared measures the proportion of variation explained by the model. Points close to the 45-degree line indicate accurate predictions. A residual plot without a strong pattern is preferable; a curve or changing spread could indicate that the model is missing structure or that prediction errors vary across the GDP range.
 
 ## Classification model
 
 ### Which method are you using?
 
-We predict the four-category `world_4region` outcome using a random
-forest classifier. A random forest combines many decision trees built
-from bootstrapped samples and randomly selected candidate predictors.
-This allows the model to capture nonlinear relationships and
-interactions without requiring us to specify them in advance. We tune
-the number of predictors considered at each split (`mtry`) and the
-minimum node size (`min_n`) using five-fold cross-validation.
+We predict the four-category `world_4region` outcome using a random forest classifier. A random forest combines many decision trees built from bootstrapped samples and randomly selected candidate predictors. This allows the model to capture nonlinear relationships and interactions without requiring us to specify them in advance. We tune the number of predictors considered at each split (`mtry`) and the minimum node size (`min_n`) using five-fold cross-validation.
 
 ### Missing values drop
 
-We retain countries with a known world region and use the same
-training/test split as the regression analysis. Missing numeric
-predictors are imputed with training-set medians, and missing
-categorical predictors are imputed with the most frequent training-set
-level. Categorical predictors are dummy encoded. The outcome is not
-imputed.
+We retain countries with a known world region and use the same training/test split as the regression analysis. Missing numeric predictors are imputed with training-set medians, and missing categorical predictors are imputed with the most frequent training-set level. Categorical predictors are dummy encoded. The outcome is not imputed.
 
 ### Making model
 
 ```{r}
 classification_recipe <- recipe(world_4region ~ ., data = final_train |>
-  select(-energy_use_per_person, -natural_disaster_rate,
-         -natural_disaster_deaths)) |>
+  select(-any_of(c("energy_use_per_person", "natural_disaster_rate",
+                        "natural_disaster_deaths")))) |>
   step_impute_median(all_numeric_predictors()) |>
   step_impute_mode(all_nominal_predictors()) |>
   step_dummy(all_nominal_predictors()) |>
@@ -316,6 +266,9 @@ classification_workflow <- workflow() |>
   add_model(forest_spec)
 
 set.seed(2026)
+classification_folds <- vfold_cv(final_train, v = 5, strata = world_4region)
+
+set.seed(2026)
 classification_grid <- crossing(
   mtry = c(3, 6, 10),
   min_n = c(2, 5, 10)
@@ -323,7 +276,7 @@ classification_grid <- crossing(
 
 classification_tuned <- tune_grid(
   classification_workflow,
-  resamples = regression_folds,
+  resamples = classification_folds,
   grid = classification_grid,
   metrics = metric_set(accuracy, kap)
 )
@@ -333,21 +286,11 @@ collect_metrics(classification_tuned)
 
 ### Which variables?
 
-The predictors are the quantitative and categorical country
-measurements, including GDP, but excluding country name/code, the two
-high-missingness variables (energy use per person and natural-disaster
-deaths), and the derived natural-disaster rate. `world_4region` is the
-outcome and is not used as a predictor. We also exclude `gdp` from the
-classification recipe's predictors only if it is the response in the
-regression task; here GDP is retained as a predictor because it may help
-distinguish regional development profiles.
+The predictors are the quantitative and categorical country measurements, including GDP, but excluding country name/code, the two high-missingness variables (energy use per person and natural-disaster deaths), and the derived natural-disaster rate. `world_4region` is the outcome and is not used as a predictor. We also exclude `gdp` from the classification recipe's predictors only if it is the response in the regression task; here GDP is retained as a predictor because it may help distinguish regional development profiles.
 
 ### Check for overfitting
 
-We select tuning parameters using cross-validation on the training set
-and then evaluate the finalized model once on the held-out test set. A
-large difference between cross-validation and test accuracy would
-suggest that the model may not generalize as well to unseen countries.
+We select tuning parameters using cross-validation on the training set and then evaluate the finalized model once on the held-out test set. A large difference between cross-validation and test accuracy would suggest that the model may not generalize as well to unseen countries.
 
 ```{r}
 best_classification <- select_best(classification_tuned, metric = "accuracy")
@@ -382,12 +325,7 @@ classification_predictions |>
   metrics(truth = world_4region, estimate = .pred_class)
 ```
 
-Accuracy is the fraction of test countries assigned to the correct
-region. The confusion matrix shows which regions the model distinguishes
-well and which regions it confuses. Kappa adjusts agreement for the
-amount expected by chance. Because the outcome has four classes, we
-inspect the class-by-class confusion matrix in addition to overall
-accuracy rather than relying on one metric alone.
+Accuracy is the fraction of test countries assigned to the correct region. The confusion matrix shows which regions the model distinguishes well and which regions it confuses. Kappa adjusts agreement for the amount expected by chance. Because the outcome has four classes, we inspect the class-by-class confusion matrix in addition to overall accuracy rather than relying on one metric alone.
 
 ## Variable selection comparison
 
@@ -395,17 +333,16 @@ accuracy rather than relying on one metric alone.
 
 ### Which clustering method are you using? Which variable will you compare?
 
-We use k-means and withhold world region until after choosing the number
-of clusters.
+We use k-means and withhold world region until after choosing the number of clusters.
 
 ### Missing values drop
 
 ```{r}
 cluster_rows <- final_logged |>
-  select(-geo, -energy_use_per_person,
-         -natural_disaster_rate, -natural_disaster_deaths,
-         -landlocked, -democracy, -female_hos,
-         -freedom_status, -income_level, -sexual_harassment) |>
+  select(-any_of(c("geo", "energy_use_per_person",
+                        "natural_disaster_rate", "natural_disaster_deaths",
+                        "landlocked", "democracy", "female_hos",
+                        "freedom_status", "income_level", "sexual_harassment"))) |>
   drop_na()
 
 cluster_data <- cluster_rows |>
@@ -415,15 +352,11 @@ cluster_recipe <- recipe(~ ., data = cluster_data) |>
   step_normalize(all_numeric_predictors())
 ```
 
-The same two high-missingness variables - energy use and disaster
-deaths - are excluded.
+The same two high-missingness variables - energy use and disaster deaths - are excluded.
 
 ### Will you use categorical variables in your clusters?
 
-We exclude all categorical variables, including region, from k-means and
-PCA. Dummy coding is possible, but Euclidean distances would depend on
-how many columns represent each category and on their frequencies. Using
-the quantitative measurements keeps the distance definition simpler.
+We exclude all categorical variables, including region, from k-means and PCA. Dummy coding is possible, but Euclidean distances would depend on how many columns represent each category and on their frequencies. Using the quantitative measurements keeps the distance definition simpler.
 
 ### Making clusters
 
@@ -468,12 +401,7 @@ tibble(Adjusted_Rand = mclust::adjustedRandIndex(cluster_results$.pred_cluster,
                                                cluster_results$world_4region))
 ```
 
-Cluster 1 contains 46 African countries, 18 Asian countries, and four
-from the Americas. Cluster 2 includes all 48 European countries but also
-39 Asian, 31 American, and eight African countries. The adjusted Rand
-index is 0.201, indicating limited agreement with the four geographic
-groups. The grouping therefore captures a different structure from
-region labels.
+Cluster 1 contains 46 African countries, 18 Asian countries, and four from the Americas. Cluster 2 includes all 48 European countries but also 39 Asian, 31 American, and eight African countries. The adjusted Rand index is 0.201, indicating limited agreement with the four geographic groups. The grouping therefore captures a different structure from region labels.
 
 ### PCA
 
@@ -487,8 +415,7 @@ pca_variance <- tidy(pca_prep, 2, type = "variance") |>
   mutate(Cumulative = cumsum(value))
 ```
 
-PCA uses the same imputed and standardized quantitative matrix as
-k-means.
+PCA uses the same imputed and standardized quantitative matrix as k-means.
 
 ### Which components?
 
@@ -501,9 +428,7 @@ pca_variance |>
   labs(x = "PCA component", y = "Variation explained (%)")
 ```
 
-PC1 explains 61.7% of standardized variation and PC2 another 7.6%,
-giving about 69.3% together. Four components reach about 79.0%, while
-five reach 82.5%.
+PC1 explains 61.7% of standardized variation and PC2 another 7.6%, giving about 69.3% together. Four components reach about 79.0%, while five reach 82.5%.
 
 ### Loading/biplot
 
@@ -517,15 +442,9 @@ pca_loadings |>
   labs(x = "Loading", y = NULL) + theme(axis.text = element_text(size = 9))
 ```
 
-These are the loading bars for the first two components. Variables with
-the same sign on a component move together in thatm direction; opposite
-signs describe opposing profiles.
+These are the loading bars for the first two components. Variables with the same sign on a component move together in thatm direction; opposite signs describe opposing profiles.
 
-PC1 contrasts higher HDI, GDP, daily income, and health spending on its
-negative side with higher child mortality on its positive side. It
-largely represents a development gradient. PC2 has positive loadings for
-labor-force participation, alcohol, suicide, and the corruption index,
-and a negative loading for electricity access.
+PC1 contrasts higher HDI, GDP, daily income, and health spending on its negative side with higher child mortality on its positive side. It largely represents a development gradient. PC2 has positive loadings for labor-force participation, alcohol, suicide, and the corruption index, and a negative loading for electricity access.
 
 ### Compare to clusters
 
@@ -541,11 +460,7 @@ pca_display |>
   labs(x = "Component 1", y = "Component 2", color = "Cluster")
 ```
 
-Colors show the selected k-means clusters and shapes show the withheld
-regions. Overlap of regions inside clusters would mean that similarity
-in these quantitative profiles is not equivalent to geographic
-membership. The cluster colors separate mainly along the development
-gradient on PC1, while region shapes overlap.
+Colors show the selected k-means clusters and shapes show the withheld regions. Overlap of regions inside clusters would mean that similarity in these quantitative profiles is not equivalent to geographic membership. The cluster colors separate mainly along the development gradient on PC1, while region shapes overlap.
 
 ## Your Question
 
